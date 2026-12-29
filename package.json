@@ -1,7 +1,7 @@
 {
   "name": "cabalspy-id",
-  "version": "0.10.0",
-  "description": "SocialFi API & SDK for CabalSpy ID — add a social layer to any app: login with X + verified wallets, live trades and PnL of your users, token theses, leaderboards and copy trading on Solana, BNB Chain, Base, Ethereum and Robinhood Chain.",
+  "version": "0.11.0",
+  "description": "SocialFi API & SDK for CabalSpy ID — add a social layer to any app: login with X + verified wallets, live trades and PnL of your users, token theses, leaderboards and copy trading on Solana, BNB Chain, Base, Ethereum, Robinhood Chain and Elysium.",
   "keywords": [
     "socialfi",
     "socialfi-api",
@@ -24,6 +24,9 @@
     "bnb",
     "base",
     "ethereum",
+    "robinhood-chain",
+    "elysium",
+    "trading-competitions",
     "cabalspy",
     "react",
     "typescript",

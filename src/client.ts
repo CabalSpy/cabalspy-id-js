@@ -42,7 +42,9 @@ import {
   CHAINS,
   COMPETITION_KINDS,
   COMPETITION_METRICS,
+  COMPETITION_STANDINGS_FILTERS,
   COMPETITION_STATUSES,
+  SINGLE_CHAIN_COMPETITION_METRICS,
   COPY_INSTRUCTION_STATUSES,
   COPY_MODES,
   COPY_REPORT_STATUSES,
@@ -50,6 +52,7 @@ import {
   type Chain,
   type Competition,
   type CompetitionEnrollment,
+  type CompetitionExcludeResult,
   type CompetitionJoinResult,
   type CopyInstruction,
   type CopyInstructionStatus,
@@ -59,7 +62,11 @@ import {
   type CopyTradingSetting,
   type CompetitionLeaveResult,
   type CompetitionParticipant,
+  type CompetitionPrizePool,
+  type CompetitionPrizePreviewResult,
+  type CompetitionQualification,
   type CompetitionStanding,
+  type CompetitionStandingsFilter,
   type CompetitionStandingsResponse,
   type CompetitionStatus,
   DATA_SCOPES,
@@ -455,7 +462,9 @@ interface CompetitionBaseParams {
   enrollment?: CompetitionEnrollment;
   /** May users join after the start? */
   late_join?: boolean;
-  /** Any JSON, at most 5000 characters serialized. */
+  /** The prize pool and how it is split. On an update it is replaced as a whole; null removes it. */
+  prize_pool?: CompetitionPrizePool | null;
+  /** Free text or JSON for display, at most 5000 characters serialized. */
   prizes?: unknown;
   /** At most 2000 characters. */
   description?: string | null;
@@ -464,11 +473,17 @@ interface CompetitionBaseParams {
 /** A trading competition (the default kind): ranked on the participants' trades. */
 export interface CreateTradingCompetitionParams extends CompetitionBaseParams {
   kind?: 'trading';
-  chain: Chain;
+  /** One chain, or `all` for every chain. Pass `chain` or `chains`. */
+  chain?: Chain | 'all';
+  /** Several chains whose trades are added up in USD. */
+  chains?: Chain[];
+  /** `pnl` and `volume` need a competition on one chain. */
   metric: TradingCompetitionMetric;
   /** Traders below it are listed but not ranked. */
   min_trades?: number;
   min_volume_usd?: number;
+  /** What a trader needs to receive a prize. On an update it is replaced as a whole; null removes it. */
+  qualification?: CompetitionQualification | null;
 }
 
 /**
@@ -511,7 +526,21 @@ export interface CompetitionPageParams {
   offset?: number;
 }
 
+export interface CompetitionStandingsParams extends CompetitionPageParams {
+  /** `winners`: who gets a prize as things stand. `qualified`: ranked traders who meet the requirements. */
+  only?: CompetitionStandingsFilter;
+}
+
 export type CompetitionMemberParams = { id: string } & PlatformUserRef;
+
+/** `reason`: at most 500 characters, shown in the standings and the webhook. */
+export type ExcludeCompetitionParticipantParams = CompetitionMemberParams & { reason?: string };
+
+export interface PreviewCompetitionPrizesParams {
+  prize_pool: CompetitionPrizePool;
+  /** Up to 10 numbers of traders. Default: [100, 1000, 5000] */
+  traders?: number[];
+}
 
 // -- callouts (an extra, switched on per instance on request) ------------------
 
@@ -722,26 +751,42 @@ function isoTime(v: string | Date | null | undefined): string | null | undefined
   return v instanceof Date ? v.toISOString().replace(/\.\d{3}Z$/, 'Z') : v;
 }
 
+function assertCompetitionChains(p: Record<string, unknown>, create: boolean): void {
+  const chains = p.chains as string[] | null | undefined;
+  const invalid = (message: string, parameter: string) => new BadRequestError(message, { code: 'invalid_parameter', parameter });
+  if (chains === undefined || chains === null) {
+    if (create) assertRequired(p.chain, 'chain');
+  } else {
+    if (p.chain !== undefined) throw invalid("Pass 'chain' (one chain or all) or 'chains' (a list), not both.", 'chains');
+    if (!Array.isArray(chains) || !chains.length) throw invalid("'chains' must be a list of chains.", 'chains');
+    for (const chain of chains) assertOneOf(String(chain), CHAINS, 'chains');
+  }
+  const several = p.chain === 'all' || new Set(chains ?? []).size > 1;
+  if (several && (SINGLE_CHAIN_COMPETITION_METRICS as readonly unknown[]).includes(p.metric)) {
+    throw invalid(`The metric ${String(p.metric)} needs a competition on one chain; use ${String(p.metric)}_usd.`, 'metric');
+  }
+}
+
 function competitionFields(p: Record<string, unknown>, create: boolean): Record<string, unknown> {
   const kind = p.kind as string | undefined;
   assertOneOf(kind, COMPETITION_KINDS, 'kind');
   // On create the kind is known (default: trading); an update keeps the competition's own kind.
   const callouts = kind === 'callouts';
-  const chains: readonly string[] = create && !callouts ? CHAINS : [...CHAINS, 'all'];
   const metrics: readonly string[] = !create
     ? [...COMPETITION_METRICS, ...CALLOUT_COMPETITION_METRICS]
     : callouts
       ? CALLOUT_COMPETITION_METRICS
       : COMPETITION_METRICS;
-  assertOneOf(p.chain as string | undefined, chains, 'chain');
+  assertOneOf(p.chain as string | undefined, [...CHAINS, 'all'], 'chain');
+  assertCompetitionChains(p, create);
   assertOneOf(p.metric as string | undefined, metrics, 'metric');
   assertOneOf(p.wallet_trust as string | undefined, WALLET_TRUST, 'wallet_trust');
   assertOneOf(p.enrollment as string | undefined, ['opt_in', 'all_users'], 'enrollment');
   if (create) {
-    const wrong = (callouts ? ['min_trades', 'min_volume_usd'] : ['min_callouts', 'hit_x']).find((k) => p[k] !== undefined);
+    const wrong = (callouts ? ['min_trades', 'min_volume_usd', 'chains', 'qualification'] : ['min_callouts', 'hit_x']).find((k) => p[k] !== undefined);
     if (wrong) {
       throw new BadRequestError(
-        callouts ? `${wrong} applies to trading competitions; use min_callouts.` : `${wrong} applies to callout competitions (kind: 'callouts').`,
+        callouts ? `${wrong} applies to trading competitions.` : `${wrong} applies to callout competitions (kind: 'callouts').`,
         { code: 'invalid_parameter', parameter: wrong },
       );
     }
@@ -1672,7 +1717,7 @@ export class CabalSpyID {
 
   /** POST /v1/competitions — a trading competition, or with `kind: 'callouts'` a callout competition. */
   async createCompetition(params: CreateCompetitionParams): Promise<Competition> {
-    for (const k of ['name', 'chain', 'metric', 'duration_hours'] as const) assertRequired(params?.[k], k);
+    for (const k of ['name', 'metric', 'duration_hours'] as const) assertRequired(params?.[k], k);
     return this.post<Competition>('/competitions', competitionFields({ ...params }, true));
   }
 
@@ -1724,6 +1769,31 @@ export class CabalSpyID {
     return this.post<CompetitionLeaveResult>('/competitions/leave', { id: params.id, ...userRef(params) });
   }
 
+  /**
+   * POST /v1/competitions/exclude — takes a participant out of the ranking, also after the end.
+   * They stay listed with `excluded: true` and your reason; everybody below moves up.
+   */
+  async excludeCompetitionParticipant(params: ExcludeCompetitionParticipantParams): Promise<CompetitionExcludeResult> {
+    assertRequired(params?.id, 'id');
+    return this.post<CompetitionExcludeResult>('/competitions/exclude', {
+      id: params.id,
+      ...userRef(params),
+      ...(params.reason === undefined ? {} : { reason: params.reason }),
+    });
+  }
+
+  /** POST /v1/competitions/include — puts an excluded participant back. */
+  async includeCompetitionParticipant(params: CompetitionMemberParams): Promise<CompetitionExcludeResult> {
+    assertRequired(params?.id, 'id');
+    return this.post<CompetitionExcludeResult>('/competitions/include', { id: params.id, ...userRef(params) });
+  }
+
+  /** POST /v1/competitions/prizes/preview — what each place would get. Creates nothing. */
+  async previewCompetitionPrizes(params: PreviewCompetitionPrizesParams): Promise<CompetitionPrizePreviewResult> {
+    assertRequired(params?.prize_pool, 'prize_pool');
+    return this.post<CompetitionPrizePreviewResult>('/competitions/prizes/preview', { ...params });
+  }
+
   /** GET /v1/competitions/participants */
   async competitionParticipants(params: CompetitionPageParams): Promise<CompetitionParticipant[]> {
     return (await this.competitionParticipantsRaw(params)).data;
@@ -1740,17 +1810,18 @@ export class CabalSpyID {
   }
 
   /** GET /v1/competitions/standings — ranked first, then the unranked (below the minimums). */
-  async competitionStandings(params: CompetitionPageParams): Promise<CompetitionStandingsResponse> {
+  async competitionStandings(params: CompetitionStandingsParams): Promise<CompetitionStandingsResponse> {
     return (await this.competitionStandingsRaw(params)).data;
   }
 
-  async competitionStandingsRaw(params: CompetitionPageParams): Promise<Envelope<CompetitionStandingsResponse>> {
+  async competitionStandingsRaw(params: CompetitionStandingsParams): Promise<Envelope<CompetitionStandingsResponse>> {
     assertRequired(params?.id, 'id');
+    assertOneOf(params.only, COMPETITION_STANDINGS_FILTERS, 'only');
     return this.getRaw<CompetitionStandingsResponse>('/competitions/standings', { ...params });
   }
 
   /** Iterates over every standings entry (offset pagination). */
-  async *iterCompetitionStandings(params: CompetitionPageParams): AsyncGenerator<CompetitionStanding, void, void> {
+  async *iterCompetitionStandings(params: CompetitionStandingsParams): AsyncGenerator<CompetitionStanding, void, void> {
     yield* this.offsetItems((offset) => this.competitionStandingsRaw({ ...params, offset }), (d) => d.standings, params.offset);
   }
 

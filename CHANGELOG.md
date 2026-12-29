@@ -4,6 +4,27 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.11.0] - 2026-12-29
+
+### Added
+
+- Elysium, the Hyperliquid L2: chain `elysium`, currency `HYPE`, on every method and stream that takes a chain.
+- Trading competitions on several chains (`chains: ['solana', 'bnb']`) or on every chain (`chain: 'all'`).
+- `qualification` (what a trader needs to receive a prize) and `prize_pool` (how the prizes are split) on
+  `createCompetition()` and `updateCompetition()`.
+- `previewCompetitionPrizes()`, `excludeCompetitionParticipant()`, `includeCompetitionParticipant()`.
+- `competitionStandings({ only: 'winners' | 'qualified' })`. Standings are typed with `qualified`, `qualification`,
+  `prize`, `payout`, `by_chain`, `flags`, `excluded` and the `prize_pool` summary.
+- Webhook type `kol.rejected`; `kol.granted` and `kol.rejected` have typed data.
+- KOL fields `status`, `cabalspy_kol`, `cabalspy_since`, `cabalspy_source`, `rules`, `cabalspy_rules`, and `verified_by`
+  on platform wallets.
+
+### Changed
+
+- `pnl` and `volume` in the standings can be null: competitions over several chains only have USD values.
+- `Competition.chain` can be `multi`; `applyPlatformUserKol()` can answer `granted`.
+- `Chain` and `Currency` have a new member. A `Record<Chain, …>` or a `switch` without a default case needs an entry for it.
+
 ## [0.10.0] - 2026-11-08
 
 One person, one CabalSpy ID. A platform may create an account for its user, but the person
