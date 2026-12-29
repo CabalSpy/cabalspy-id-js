@@ -2,7 +2,7 @@
 
 [![npm](https://img.shields.io/npm/v/cabalspy-id.svg)](https://www.npmjs.com/package/cabalspy-id) [![ci](https://github.com/CabalSpy/cabalspy-id-js/actions/workflows/ci.yml/badge.svg)](https://github.com/CabalSpy/cabalspy-id-js/actions/workflows/ci.yml) [![types](https://img.shields.io/npm/types/cabalspy-id.svg)](https://www.npmjs.com/package/cabalspy-id) [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Official TypeScript SDK and React SocialFi widget for [CabalSpy ID](https://id.cabalspy.xyz). **CabalSpy ID is the SocialFi API for crypto apps**: one SocialFi integration gives your platform login with X, wallets verified by a tiny on-chain payment (no wallet connect, no signatures), reviewed KOL badges, live trades and PnL of your users and a drop-in SocialFi widget for token theses — on **Solana, BNB Chain, Base, Ethereum and Robinhood Chain**.
+Official TypeScript SDK and React SocialFi widget for [CabalSpy ID](https://id.cabalspy.xyz). **CabalSpy ID is the SocialFi API for crypto apps**: one SocialFi integration gives your platform login with X, wallets verified by a tiny on-chain payment (no wallet connect, no signatures), reviewed KOL badges, live trades and PnL of your users and a drop-in SocialFi widget for token theses — on **Solana, BNB Chain, Base, Ethereum, Robinhood Chain and Elysium**.
 
 Your platform adds "Login with CabalSpy ID" and receives the user's X profile, verified wallets, KOL badge and full trading stats — PnL, win rate, trades, holdings — for copy trading, leaderboards and social features.
 
@@ -224,7 +224,7 @@ The API key is the **same key as the CabalSpy API**, with the per-key toggle "Ca
 | `leaderboard({ blockchain, period?, sort?, limit?, cursor?, scope? })` | `GET /v1/wallets/leaderboard` |
 | `latestTransactions({ blockchain?, limit? })` | `GET /v1/transactions/latest` |
 
-Chains: `solana`, `bnb`, `base`, `eth`, `rh`. Periods: `6h`, `1d`, `7d`, `30d`. Leaderboard sorts: `volume`, `pnl`, `pnl_usd`, `win_rate`, `trades`. Every response is fully typed.
+Chains: `solana`, `bnb`, `base`, `eth`, `rh`, `elysium`. Periods: `6h`, `1d`, `7d`, `30d`. Leaderboard sorts: `volume`, `pnl`, `pnl_usd`, `win_rate`, `trades`. Every response is fully typed.
 
 If your account has several CabalSpy ID instances, pass `instance: 'csid_...'` (the client_id) to the constructor.
 
@@ -346,19 +346,44 @@ Every method that takes one user accepts the `external_id` as a string or `{ ext
 
 ### Trading competitions
 
-Competitions between your platform users: at most 5 scheduled + running per account. A competition starts at `starts_at` (or at once) once `min_participants` joined, then runs for `duration_hours`. Every participant competes with all wallets that count on the chain (`wallet_trust: 'verified_only'`: payment-verified ones only); traders below `min_trades` / `min_volume_usd` are listed but not ranked. Standings update every 5 minutes and freeze at the end. Rules can change at any time, also while running; every change is recorded (`changes`, `rules_version`).
+Competitions between your platform users: at most 5 scheduled + running per account. A competition starts at `starts_at` (or at once) once `min_participants` joined, then runs for `duration_hours`. Every participant competes with all wallets that count on the competition's chains (`wallet_trust: 'verified_only'`: payment-verified ones only); traders below `min_trades` / `min_volume_usd` are listed but not ranked. Standings update every 5 minutes and freeze at the end. Rules can change at any time, also while running; every change is recorded (`changes`, `rules_version`).
 
 | Method | Endpoint |
 |---|---|
-| `createCompetition({ name, chain, metric, duration_hours, starts_at?, min_participants?, max_participants?, min_trades?, min_volume_usd?, wallet_trust?, enrollment?, late_join?, prizes?, description? })` | `POST /v1/competitions` |
+| `createCompetition({ name, chain \| chains, metric, duration_hours, starts_at?, min_participants?, max_participants?, min_trades?, min_volume_usd?, wallet_trust?, enrollment?, late_join?, qualification?, prize_pool?, prizes?, description? })` | `POST /v1/competitions` |
 | `competitions({ status?, limit?, offset? })` / `iterCompetitions()` | `GET /v1/competitions` |
 | `competition(id)` | `GET /v1/competitions/detail` |
 | `updateCompetition({ id, ...fields, note? })` / `cancelCompetition(id)` | `POST /v1/competitions/update`, `.../cancel` |
 | `joinCompetition({ id, external_id })` / `leaveCompetition({ id, external_id })` | `POST /v1/competitions/join`, `.../leave` |
 | `competitionParticipants({ id, limit?, offset? })` / `iterCompetitionParticipants()` | `GET /v1/competitions/participants` |
-| `competitionStandings({ id, limit?, offset? })` / `iterCompetitionStandings()` | `GET /v1/competitions/standings` |
+| `excludeCompetitionParticipant({ id, external_id, reason? })` / `includeCompetitionParticipant({ id, external_id })` | `POST /v1/competitions/exclude`, `.../include` |
+| `competitionStandings({ id, only?, limit?, offset? })` / `iterCompetitionStandings()` | `GET /v1/competitions/standings` |
+| `previewCompetitionPrizes({ prize_pool, traders? })` | `POST /v1/competitions/prizes/preview` |
 
 Metrics: `pnl_usd`, `pnl`, `volume_usd`, `volume`, `trades`, `win_rate` (callout competitions: see [Callouts](#callouts-on-request)). Status: `scheduled`, `waiting` (start time passed, not enough participants), `running`, `ended`, `cancelled`. `enrollment: 'all_users'` enters every platform user.
+
+**Chains.** `chain: 'solana'` for one chain, `chains: ['solana', 'bnb']` for several, `chain: 'all'` for every chain. Trades on several chains are added up in USD, so `pnl` and `volume` (native currency) need a competition on one chain.
+
+**Requirements and prizes.** `qualification` sets what a trader needs to receive a prize, while everybody still ranks. `prize_pool` splits a pool over as many places as you want. The standings then carry `qualified`, `prize` (of the place) and `payout` (what the trader gets as things stand). CabalSpy ID computes the prizes, it does not pay them out.
+
+```ts
+const prize_pool = {
+  amount: 10_000,
+  currency: 'USDC',
+  winners: { percent: 20, min: 3 },
+  split: [{ from: 1, percent: 30 }, { from: 2, percent: 20 }, { from: 3, to: null, percent: 50 }],
+};
+const { previews } = await csid.previewCompetitionPrizes({ prize_pool, traders: [100, 1000] });
+
+const cup = await csid.createCompetition({
+  name: 'Volume cup', chains: ['solana', 'bnb', 'elysium'], metric: 'volume_usd', duration_hours: 168,
+  qualification: { min_tokens: 10, min_trading_days: 5, min_trade_usd: 10 },
+  prize_pool,
+});
+const { standings: winners } = await csid.competitionStandings({ id: cup.id, only: 'winners' });
+```
+
+**Linked accounts and wash trading.** Each standings entry has `flags`, for example `shared_wallet`, `shared_funding` or `round_trips`. They are hints and never change the ranking. You decide: `excludeCompetitionParticipant()` takes somebody out, also after the end, and everybody below moves up.
 
 ### Webhooks and errors
 
@@ -705,7 +730,7 @@ const stream = csid.stream({ WebSocketImpl: WebSocket });
 
 ## Webhooks
 
-Deliveries follow the [Standard Webhooks](https://www.standardwebhooks.com) spec (`webhook-id`, `webhook-timestamp`, `webhook-signature`, secret `whsec_...`) and are retried for about 2 days. Events: `wallet.verified`, `wallet.removed`, `profile.updated`, `kol.granted`, `consent.revoked`, `thesis.created`, `thesis.reply`, `thesis.reaction` — only for users within the plan's limit. White-label: `platform_user.created`, `platform_user.claimed`, `platform_user.x_connected`, `wallet.added`, `verification.expired`, `competition.started`, `competition.updated`, `competition.standings`, `competition.ended` (see [White-label](#white-label-platform-users)). Callouts: `callout.created`, `callout.milestone`, `callout.scored`, `callout.final`. Copy trading: `copy_trade.instruction` (one per user and copied trade; see [Copy trading](#copy-trading)). Trade Feed: `trade_feed.trade`, `trade_feed.thesis` (one per trade or thesis, with `recipients` and `recipients_external`; see [Trade Feed](#trade-feed)).
+Deliveries follow the [Standard Webhooks](https://www.standardwebhooks.com) spec (`webhook-id`, `webhook-timestamp`, `webhook-signature`, secret `whsec_...`) and are retried for about 2 days. Events: `wallet.verified`, `wallet.removed`, `profile.updated`, `kol.granted`, `kol.rejected`, `consent.revoked`, `thesis.created`, `thesis.reply`, `thesis.reaction` — only for users within the plan's limit. White-label: `platform_user.created`, `platform_user.claimed`, `platform_user.x_connected`, `wallet.added`, `verification.expired`, `competition.started`, `competition.updated`, `competition.standings`, `competition.ended` (see [White-label](#white-label-platform-users)). Callouts: `callout.created`, `callout.milestone`, `callout.scored`, `callout.final`. Copy trading: `copy_trade.instruction` (one per user and copied trade; see [Copy trading](#copy-trading)). Trade Feed: `trade_feed.trade`, `trade_feed.thesis` (one per trade or thesis, with `recipients` and `recipients_external`; see [Trade Feed](#trade-feed)).
 
 ```ts
 import { verifyWebhook } from 'cabalspy-id';

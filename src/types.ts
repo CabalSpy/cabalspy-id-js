@@ -8,8 +8,8 @@
  * `PnlCalendarDay.date`, which is "DD-MM-YY" like the CabalSpy API.
  */
 
-export const CHAINS = ['solana', 'bnb', 'base', 'eth', 'rh'] as const;
-/** solana, bnb (BNB Chain), base, eth (Ethereum), rh (Robinhood Chain). */
+export const CHAINS = ['solana', 'bnb', 'base', 'eth', 'rh', 'elysium'] as const;
+/** solana, bnb (BNB Chain), base, eth (Ethereum), rh (Robinhood Chain), elysium (Elysium, the Hyperliquid L2). */
 export type Chain = (typeof CHAINS)[number];
 
 export const PERIODS = ['6h', '1d', '7d', '30d'] as const;
@@ -18,7 +18,7 @@ export type Period = (typeof PERIODS)[number];
 export const LEADERBOARD_SORTS = ['volume', 'pnl', 'pnl_usd', 'win_rate', 'trades'] as const;
 export type LeaderboardSort = (typeof LEADERBOARD_SORTS)[number];
 
-export type Currency = 'SOL' | 'BNB' | 'ETH';
+export type Currency = 'SOL' | 'BNB' | 'ETH' | 'HYPE';
 export type Scope = 'instance' | 'global';
 
 export const CURRENCY_BY_CHAIN: Record<Chain, Currency> = {
@@ -27,6 +27,7 @@ export const CURRENCY_BY_CHAIN: Record<Chain, Currency> = {
   base: 'ETH',
   eth: 'ETH',
   rh: 'ETH',
+  elysium: 'HYPE',
 };
 
 // ── envelope ────────────────────────────────────────────────────────────────
@@ -565,6 +566,7 @@ export type WebhookEventType =
   | 'wallet.removed'
   | 'profile.updated'
   | 'kol.granted'
+  | 'kol.rejected'
   | 'consent.revoked'
   | 'thesis.created'
   | 'thesis.reply'
@@ -602,6 +604,32 @@ export interface WebhookEvent<D = Record<string, unknown>> {
   sandbox: boolean;
   /** Always carries `sub` (the user's CabalSpy ID), except for webhook.test. */
   data: D & { sub?: string };
+}
+
+/** `platform`: your own KOL badge (white-label). `cabalspy`: listed as a KOL in CabalSpy. */
+export type KolLevel = 'platform' | 'cabalspy';
+
+/** `data` of a `kol.granted` webhook: a user received a KOL badge. */
+export interface KolGrantedData {
+  sub: string;
+  level?: KolLevel;
+  /** Why: `known` (their X was already a KOL), `auto` (met the rules), `review` or `approved`. */
+  source?: 'known' | 'auto' | 'review' | 'approved' | (string & {});
+  preferred_username?: string | null;
+  /** Your user id, for platform users. */
+  external_id?: string;
+  csid_id?: string;
+}
+
+/** `data` of a `kol.rejected` webhook: a KOL badge was declined or removed. */
+export interface KolRejectedData {
+  sub: string;
+  level?: KolLevel;
+  /** Why. */
+  note?: string | null;
+  /** Your user id, for platform users. */
+  external_id?: string;
+  csid_id?: string;
 }
 
 /** `data` of a `thesis.created` webhook: one of your users posted a thesis. */
@@ -709,7 +737,10 @@ export interface CompetitionStartedData {
   participants: number;
 }
 
-/** `data` of a `competition.updated` webhook: a rule changed (also while running). */
+/**
+ * `data` of a `competition.updated` webhook: a rule changed (also while running), or a
+ * participant was excluded or put back (`changes.excluded`, with their `external_id`).
+ */
 export interface CompetitionUpdatedData {
   competition_id: string;
   rules_version: number;
@@ -717,6 +748,8 @@ export interface CompetitionUpdatedData {
   during: CompetitionStatus;
   changes: CompetitionFieldChanges;
   note: string | null;
+  /** Only when a participant was excluded or put back. */
+  external_id?: string | null;
 }
 
 /** `data` of a `competition.standings` webhook, every 5 minutes while running. */
@@ -725,6 +758,8 @@ export interface CompetitionStandingsData {
   metric: CompetitionMetric;
   /** The top 20 ranked traders. */
   top: CompetitionStanding[];
+  /** null without a prize pool. */
+  prize_pool?: CompetitionPrizeSummary | null;
 }
 
 /**
@@ -739,6 +774,8 @@ export interface CompetitionEndedData {
   name?: string;
   ended_at?: string;
   metric?: CompetitionMetric;
+  /** null without a prize pool. */
+  prize_pool?: CompetitionPrizeSummary | null;
 }
 
 /** `data` of a `callout.created` webhook (instance level, no `sub`): one of your users called a token. */
@@ -784,6 +821,8 @@ export type TradeFeedThesisData = TradeFeedThesisEvent;
 
 /** `data` of every webhook type the SDK knows the shape of. */
 export interface WebhookEventDataMap {
+  'kol.granted': KolGrantedData;
+  'kol.rejected': KolRejectedData;
   'thesis.created': ThesisCreatedData;
   'thesis.reply': ThesisReplyData;
   'thesis.reaction': ThesisReactionData;
@@ -867,6 +906,8 @@ export interface PlatformWallet {
   chains: Chain[];
   verified: boolean;
   verified_chains: Chain[];
+  /** `payment`, `platform` (reported by a trusted platform) or null. */
+  verified_by?: 'payment' | 'platform' | null;
   status: PlatformWalletStatus;
   /** Whether the wallet counts for tracking, data and leaderboards. */
   counts: boolean;
@@ -916,6 +957,19 @@ export interface WalletVerification {
   external_id?: string;
 }
 
+/** Your badge: `null` when the user never applied. */
+export type PlatformKolBadgeStatus = 'granted' | 'pending' | 'rejected' | 'revoked';
+
+export interface PlatformUserKol {
+  /** Your platform's own KOL badge. */
+  badge: boolean;
+  since: string | null;
+  status?: PlatformKolBadgeStatus | null;
+  /** Listed as a KOL in CabalSpy. */
+  cabalspy_kol?: boolean;
+  cabalspy_since?: string | null;
+}
+
 /** A platform user (no trading data; see `platformUserProfile()`). */
 export interface PlatformUser {
   csid_id: string;
@@ -951,7 +1005,7 @@ export interface PlatformUser {
     url: string;
   } | null;
   telegram: { username: string | null; name: string | null; linked_at: string | null } | null;
-  kol: { badge: boolean; since: string | null };
+  kol: PlatformUserKol;
   wallets: PlatformWallet[];
   pending_verifications: WalletVerification[];
   created_at: string;
@@ -1136,9 +1190,29 @@ export interface PlatformTelegramUnlink {
   linked: false;
 }
 
+/** Minimums for a KOL badge. */
+export interface PlatformKolRules {
+  min_followers: number;
+  min_account_age_days: number;
+  min_volume_usd: number;
+  /** true: whoever meets the rules gets the badge at once, without a review. */
+  auto?: boolean;
+}
+
 export interface PlatformKolStatus {
   external_id: string;
+  /** Your platform's own KOL badge. */
   badge: boolean;
+  status?: PlatformKolBadgeStatus | null;
+  /** Listed as a KOL in CabalSpy. */
+  cabalspy_kol?: boolean;
+  /** Why: `known` (their X was already a KOL), `auto` (met CabalSpy's minimum) or `approved`. */
+  cabalspy_source?: 'known' | 'auto' | 'approved' | (string & {}) | null;
+  /** Your rules. */
+  rules?: PlatformKolRules;
+  /** CabalSpy's minimum for the listing. */
+  cabalspy_rules?: PlatformKolRules;
+  /** Meets every one of your rules right now. */
   eligible: boolean;
   /** The KOL criteria and whether each is met. */
   criteria: Record<string, unknown>[];
@@ -1155,7 +1229,10 @@ export interface PlatformKolVolumeCheck {
 
 export interface PlatformKolApply {
   external_id: string;
-  application: 'pending';
+  /** `granted` when your rules are automatic, `pending` when you review it. */
+  application: 'granted' | 'pending';
+  badge?: boolean;
+  cabalspy_kol?: boolean;
 }
 
 /** Per-wallet numbers on a platform user's profile. */
@@ -1196,9 +1273,7 @@ export interface PlatformUserProfile extends Omit<PlatformUser, 'kol'> {
   recent_trades: Omit<Trade, 'trader'>[];
   theses: { total: number; latest: Thesis[] };
   trade_feed: { traders: number; in_trade_feeds: number };
-  kol: {
-    badge: boolean;
-    since: string | null;
+  kol: PlatformUserKol & {
     application: { status: string; applied_at: string | null; note: string | null } | null;
   };
   /** Data API paths for each wallet that counts. */
@@ -1247,6 +1322,98 @@ export type CompetitionStatus = (typeof COMPETITION_STATUSES)[number];
 /** `opt_in`: users join one by one; `all_users`: every platform user takes part. */
 export type CompetitionEnrollment = 'opt_in' | 'all_users';
 
+/** Metrics in one chain's native currency: only for competitions on one chain. */
+export const SINGLE_CHAIN_COMPETITION_METRICS = ['pnl', 'volume'] as const;
+
+/** `only` of the standings: who gets a prize as things stand, or who meets the requirements. */
+export const COMPETITION_STANDINGS_FILTERS = ['winners', 'qualified'] as const;
+export type CompetitionStandingsFilter = (typeof COMPETITION_STANDINGS_FILTERS)[number];
+
+/** What a trader needs to receive a prize (trading competitions). Everybody still ranks. */
+export interface CompetitionQualification {
+  /** Volume in USD. */
+  min_volume_usd?: number;
+  /** Trades in this many different tokens. */
+  min_tokens?: number;
+  /** Trades on this many different days (UTC). */
+  min_trading_days?: number;
+  min_trades?: number;
+  /** Only trades of at least this size in USD count for the others. Needs at least one of them. */
+  min_trade_usd?: number;
+}
+
+/** How many places win: a fixed number, a share of the ranked traders, or steps by turnout. */
+export type CompetitionPrizeWinners =
+  | { places: number }
+  | { percent: number; min?: number; max?: number }
+  | { steps: ({ up_to?: number; places: number } | { up_to?: number; percent: number })[] };
+
+/**
+ * A range of places. Without `to` a single place; `to: null` on the last range means every
+ * remaining winner. `percent` is the share of the pool for the whole range, `amount` a fixed
+ * amount for each place. Use one of the two for the whole split.
+ */
+export type CompetitionPrizeSplit =
+  | { from: number; to?: number | null; percent: number; amount?: undefined }
+  | { from: number; to?: number | null; amount: number; percent?: undefined };
+
+/** The prize pool. CabalSpy ID computes the prizes, it does not pay them out. */
+export interface CompetitionPrizePool {
+  amount: number;
+  /** Any text up to 20 characters, e.g. `USDC` or `points`. Default: `USD` */
+  currency?: string;
+  /** Default: up to the last place of `split`. */
+  winners?: CompetitionPrizeWinners | null;
+  /** 1-50 ranges, starting at place 1 without gaps. */
+  split: CompetitionPrizeSplit[];
+  /** A winner misses the requirements: the `next` qualified trader gets the prize (default), or nobody (`forfeit`). */
+  unqualified?: 'next' | 'forfeit';
+  /** Fewer traders than places: `keep` the rest (default) or `share` it among the winners. */
+  leftover?: 'keep' | 'share';
+  /** Prizes below this amount are not given. */
+  min_prize?: number | null;
+  /** Decimals of the prizes, 0-8. Default: 2 */
+  decimals?: number;
+}
+
+/** The prize of a range of places. */
+export interface CompetitionPrizePlaces {
+  from: number;
+  to: number;
+  /** For each place. */
+  amount: number;
+  /** For the whole range. */
+  total: number;
+}
+
+/** The prize pool as things stand. */
+export interface CompetitionPrizeSummary {
+  amount: number;
+  currency: string;
+  /** Ranked traders. */
+  traders: number;
+  qualified: number;
+  winning_places: number;
+  /** Who gets something as things stand. */
+  winners: number;
+  payout_total: number;
+  places: CompetitionPrizePlaces[];
+}
+
+export interface CompetitionPrizePreview {
+  traders: number;
+  winners: number;
+  total: number;
+  places: CompetitionPrizePlaces[];
+}
+
+export interface CompetitionPrizePreviewResult {
+  /** Your prize pool with every default filled in. */
+  prize_pool: CompetitionPrizePool;
+  /** One entry per number of traders. */
+  previews: CompetitionPrizePreview[];
+}
+
 /** At most this many competitions per developer account at a time (scheduled + running). */
 export const MAX_OPEN_COMPETITIONS = 5;
 
@@ -1267,8 +1434,10 @@ export interface Competition {
   description: string | null;
   /** `trading` or `callouts`; cannot change after creation. */
   kind: CompetitionKind;
-  /** `all` (every chain) only in callout competitions. */
-  chain: Chain | 'all';
+  /** One chain, `multi` (several, see `chains`) or `all` (every chain). */
+  chain: Chain | 'multi' | 'all';
+  /** The chains that count. */
+  chains?: Chain[];
   /** e.g. "Solana", or "All chains". */
   chain_name: string;
   metric: CompetitionMetric;
@@ -1292,6 +1461,10 @@ export interface Competition {
   /** Callout competitions only: the multiple that counts as a hit for `hit_rate`. */
   hit_x?: number;
   late_join: boolean;
+  /** Trading competitions only: what a trader needs to receive a prize. */
+  qualification?: CompetitionQualification | null;
+  /** The prize pool with every default filled in. */
+  prize_pool?: CompetitionPrizePool | null;
   /** Whatever you passed (any JSON, max 5000 characters). */
   prizes: unknown;
   rules_version: number;
@@ -1309,21 +1482,58 @@ export interface CompetitionParticipant {
   joined_at: string;
 }
 
+/** Signs that accounts belong together or that volume is not real trading. They never change the ranking. */
+export type CompetitionFlagType =
+  | 'shared_wallet'
+  | 'direct_transfer'
+  | 'shared_funding'
+  | 'same_trades'
+  | 'round_trips'
+  | 'below_market_buy';
+
+export interface CompetitionFlag {
+  type: CompetitionFlagType | (string & {});
+  /** external_ids of the other participants, if any. */
+  with?: (string | null)[];
+  /** Details such as `address`, `count`, `usd`, `tokens` or `volume_share`. */
+  [detail: string]: unknown;
+}
+
+/** Progress on one requirement. */
+export interface CompetitionRequirement {
+  value: number;
+  required: number;
+  met: boolean;
+}
+
 export interface CompetitionStandingBase {
-  /** null: below the minimums (listed, not ranked). */
+  /** null: below the minimums or excluded (listed, not ranked). */
   rank: number | null;
   ranked: boolean;
   external_id: string | null;
   csid_id: string;
   /** The value of the competition's metric. */
   score: number;
+  /** Meets the requirements for a prize. Without requirements true for every ranked trader. */
+  qualified?: boolean;
+  /** Only with a prize pool: the prize of this place. */
+  prize?: { amount: number; currency: string } | null;
+  /** Only with a prize pool: what the trader gets as things stand, and the place whose prize it is. */
+  payout?: { amount: number; currency: string; place: number } | null;
+  flags?: CompetitionFlag[];
+  /** You took the participant out of the ranking. */
+  excluded?: boolean;
+  /** Only when excluded. */
+  excluded_reason?: string | null;
 }
 
 /** Stats of a participant in a trading competition. */
 export interface TradingCompetitionStats {
-  pnl: number;
+  /** Native currency. null over several chains. */
+  pnl: number | null;
   pnl_usd: number;
-  volume: number;
+  /** Native currency. null over several chains. */
+  volume: number | null;
   volume_usd: number;
   trades: number;
   buys: number;
@@ -1332,8 +1542,12 @@ export interface TradingCompetitionStats {
   closed_count: number;
   win_rate: number;
   tokens: number;
-  /** Wallets that count on the competition's chain. */
+  /** Wallets that count on the competition's chains. */
   wallets: number;
+  /** Only over several chains: the chains the participant traded on. */
+  by_chain?: { blockchain: Chain; volume_usd: number; trades: number }[];
+  /** Only with requirements: the ones you set. */
+  qualification?: Partial<Record<'volume_usd' | 'tokens' | 'trading_days' | 'trades', CompetitionRequirement>>;
 }
 
 /** Stats of a participant in a callout competition: their callouts during the competition. */
@@ -1362,7 +1576,16 @@ export interface CompetitionStandingsResponse {
   updated_at: string | null;
   /** true once the competition ended: these are the results. */
   final: boolean;
+  /** null without a prize pool. */
+  prize_pool?: CompetitionPrizeSummary | null;
   standings: CompetitionStanding[];
+}
+
+/** Result of excluding a participant or putting them back. */
+export interface CompetitionExcludeResult {
+  excluded: boolean;
+  /** false when nothing changed. */
+  changed: boolean;
 }
 
 export interface CompetitionJoinResult {

@@ -285,8 +285,10 @@ describe('callout competitions', () => {
     await expect(csid.createCompetition({ name: 'x', chain: 'solana', metric: 'avg_peak_x', duration_hours: 1 })).rejects.toMatchObject({ parameter: 'metric' });
     // @ts-expect-error trading metric on a callout competition
     await expect(csid.createCompetition({ kind: 'callouts', name: 'x', chain: 'solana', metric: 'pnl_usd', duration_hours: 1 })).rejects.toMatchObject({ parameter: 'metric' });
-    // @ts-expect-error chain all is for callout competitions
-    await expect(csid.createCompetition({ name: 'x', chain: 'all', metric: 'pnl', duration_hours: 1 })).rejects.toMatchObject({ parameter: 'chain' });
+    // a trading competition may run on every chain, but pnl is in one chain's native currency
+    await expect(csid.createCompetition({ name: 'x', chain: 'all', metric: 'pnl', duration_hours: 1 })).rejects.toMatchObject({ parameter: 'metric' });
+    // @ts-expect-error chains is for trading competitions
+    await expect(csid.createCompetition({ kind: 'callouts', name: 'x', chains: ['solana'], metric: 'callouts', duration_hours: 1 })).rejects.toMatchObject({ parameter: 'chains' });
     // @ts-expect-error min_callouts is for callout competitions
     await expect(csid.createCompetition({ name: 'x', chain: 'solana', metric: 'pnl', duration_hours: 1, min_callouts: 2 })).rejects.toMatchObject({ parameter: 'min_callouts' });
     // @ts-expect-error min_trades is for trading competitions

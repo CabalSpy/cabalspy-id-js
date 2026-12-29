@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AuthenticationError,
   BadRequestError,
+  CHAINS,
+  CURRENCY_BY_CHAIN,
   CabalSpyID,
   ConnectionError,
   InvalidResponseError,
@@ -102,6 +104,23 @@ describe('requests', () => {
       '/v1/transactions/latest?limit=3',
       '/v1/users?scope=global',
     ]);
+  });
+
+  it('accepts elysium wherever a chain is taken', async () => {
+    const { csid, calls } = client(() => ok({}));
+    const blockchain = 'elysium';
+    await csid.tracker({ blockchain, address: '0xabc' });
+    await csid.leaderboard({ blockchain });
+    await csid.platformLeaderboard({ blockchain });
+    await csid.thesisSummary({ blockchain, mint: '0xabc' });
+    await csid.startWalletVerification({ external_id: 'u1', chain: blockchain, address: '0xabc' });
+    await csid.createCallout({ external_id: 'u1', chain: blockchain, mint: '0xabc' });
+    expect(calls).toHaveLength(6);
+    for (const c of calls) expect(c.url + (c.body ?? '')).toContain('elysium');
+    expect(() => csid.stream({ blockchain })).not.toThrow();
+    expect(() => csid.calloutsStream({ chain: blockchain })).not.toThrow();
+    expect(CURRENCY_BY_CHAIN[blockchain]).toBe('HYPE');
+    expect(Object.keys(CURRENCY_BY_CHAIN)).toEqual([...CHAINS]);
   });
 
   it('validates parameters before sending', async () => {

@@ -167,6 +167,18 @@ describe('white-label and competition webhooks', () => {
     }
   });
 
+  it('narrows kol.granted and kol.rejected', async () => {
+    const granted = await deliver('kol.granted', { sub: 'c-1', external_id: 'u1', level: 'platform', source: 'auto' });
+    const rejected = await deliver('kol.rejected', { sub: 'c-1', external_id: 'u1', level: 'platform', note: 'Not enough volume' });
+    const seen: unknown[] = [];
+    for (const d of [granted, rejected]) {
+      const event = await verifyTypedWebhook({ ...d, secret: SECRET, now });
+      if (event.type === 'kol.granted') seen.push(event.data.source);
+      if (event.type === 'kol.rejected') seen.push(event.data.note);
+    }
+    expect(seen).toEqual(['auto', 'Not enough volume']);
+  });
+
   it('rejects a tampered white-label delivery', async () => {
     const { payload, headers } = await deliver('wallet.added', events['wallet.added']);
     await expect(verifyWebhook({ payload: payload.replace('0xabc', '0xdef'), headers, secret: SECRET, now })).rejects.toMatchObject({ code: 'invalid_signature' });

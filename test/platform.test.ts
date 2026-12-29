@@ -445,6 +445,65 @@ describe('competitions', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('runs trading competitions on several or all chains, with requirements and a prize pool', async () => {
+    const { csid, calls } = client(() => ok({ id: 'cmp-1', chain: 'multi' }));
+    const base = { name: 'Cup', metric: 'volume_usd', duration_hours: 24 } as const;
+    const prize_pool = {
+      amount: 1000,
+      currency: 'USDC',
+      winners: { percent: 20, min: 3 },
+      split: [{ from: 1, percent: 50 }, { from: 2, to: null, percent: 50 }],
+    };
+    const qualification = { min_tokens: 10, min_trade_usd: 10 };
+    const comp = await csid.createCompetition({ ...base, chains: ['solana', 'elysium'], qualification, prize_pool });
+    expect(comp.chain).toBe('multi');
+    await csid.createCompetition({ ...base, chain: 'all' });
+    await csid.createCompetition({ ...base, chains: ['elysium'], metric: 'pnl' });
+    await csid.updateCompetition({ id: 'cmp-1', chains: ['solana', 'bnb'], qualification: null, prize_pool: null });
+    expect(calls.map(describeCall)).toEqual([
+      { call: 'POST /v1/competitions', body: { ...base, chains: ['solana', 'elysium'], qualification, prize_pool } },
+      { call: 'POST /v1/competitions', body: { ...base, chain: 'all' } },
+      { call: 'POST /v1/competitions', body: { ...base, chains: ['elysium'], metric: 'pnl' } },
+      { call: 'POST /v1/competitions/update', body: { id: 'cmp-1', chains: ['solana', 'bnb'], qualification: null, prize_pool: null } },
+    ]);
+  });
+
+  it('checks the chains of a competition before sending', async () => {
+    const { csid, calls } = client(() => ok({}));
+    const base = { name: 'x', metric: 'pnl_usd', duration_hours: 1 } as const;
+    await expect(csid.createCompetition(base)).rejects.toMatchObject({ code: 'missing_parameter', parameter: 'chain' });
+    await expect(csid.createCompetition({ ...base, chain: 'solana', chains: ['bnb'] })).rejects.toMatchObject({ parameter: 'chains' });
+    await expect(csid.createCompetition({ ...base, chains: [] })).rejects.toMatchObject({ parameter: 'chains' });
+    // @ts-expect-error unknown chain
+    await expect(csid.createCompetition({ ...base, chains: ['solana', 'tron'] })).rejects.toMatchObject({ parameter: 'chains' });
+    await expect(csid.createCompetition({ ...base, chains: ['solana', 'bnb'], metric: 'volume' })).rejects.toMatchObject({ parameter: 'metric' });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('excludes and includes participants, previews prizes and filters the standings', async () => {
+    const { csid, calls } = client(() => ok({ excluded: true, changed: true, previews: [], standings: [] }));
+    const prize_pool = { amount: 100, split: [{ from: 1, amount: 100 }] };
+    expect(await csid.excludeCompetitionParticipant({ id: 'cmp-1', external_id: 'u1', reason: 'Same person as u2' })).toMatchObject({ excluded: true, changed: true });
+    await csid.excludeCompetitionParticipant({ id: 'cmp-1', csid_id: 'c-1' });
+    await csid.includeCompetitionParticipant({ id: 'cmp-1', external_id: 'u1' });
+    await csid.previewCompetitionPrizes({ prize_pool, traders: [10, 50] });
+    await csid.competitionStandings({ id: 'cmp-1', only: 'winners', limit: 10 });
+    expect(calls.map(describeCall)).toEqual([
+      { call: 'POST /v1/competitions/exclude', body: { id: 'cmp-1', external_id: 'u1', reason: 'Same person as u2' } },
+      { call: 'POST /v1/competitions/exclude', body: { id: 'cmp-1', csid_id: 'c-1' } },
+      { call: 'POST /v1/competitions/include', body: { id: 'cmp-1', external_id: 'u1' } },
+      { call: 'POST /v1/competitions/prizes/preview', body: { prize_pool, traders: [10, 50] } },
+      { call: 'GET /v1/competitions/standings?id=cmp-1&only=winners&limit=10', body: undefined },
+    ]);
+    // @ts-expect-error unknown filter
+    await expect(csid.competitionStandings({ id: 'cmp-1', only: 'losers' })).rejects.toMatchObject({ parameter: 'only' });
+    // @ts-expect-error prize_pool is required
+    await expect(csid.previewCompetitionPrizes({})).rejects.toMatchObject({ parameter: 'prize_pool' });
+    // @ts-expect-error no user
+    await expect(csid.excludeCompetitionParticipant({ id: 'cmp-1' })).rejects.toMatchObject({ parameter: 'external_id|csid_id' });
+    expect(calls).toHaveLength(5);
+  });
+
   it('iterates with offsets, using total (has_more is always false on these routes)', async () => {
     const { csid, calls } = client((req) => {
       const u = new URL(req.url);
